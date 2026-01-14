@@ -1,0 +1,125 @@
+CREATE TABLE departments (
+    dept_id NUMBER PRIMARY KEY,
+    dept_name VARCHAR2(50)
+);
+
+CREATE TABLE employees (
+    emp_id NUMBER PRIMARY KEY,
+    emp_name VARCHAR2(50),
+    dept_id NUMBER,
+    basic_salary NUMBER,
+    CONSTRAINT fk_dept FOREIGN KEY (dept_id) REFERENCES departments(dept_id)
+);
+
+CREATE TABLE salary_details (
+    emp_id NUMBER,
+    salary_month VARCHAR2(15),
+    hra NUMBER,
+    bonus NUMBER,
+    tax NUMBER,
+    net_salary NUMBER,
+    CONSTRAINT fk_emp FOREIGN KEY (emp_id) REFERENCES employees(emp_id)
+);
+
+CREATE TABLE salary_audit (
+    emp_id NUMBER,
+    old_salary NUMBER,
+    new_salary NUMBER,
+    changed_on DATE
+);
+
+
+CREATE OR REPLACE PACKAGE payroll_pkg AS
+    FUNCTION calculate_tax(p_basic NUMBER) RETURN NUMBER;
+    PROCEDURE calculate_salary(p_emp_id NUMBER, p_month VARCHAR2);
+    PROCEDURE department_salary_report;
+END payroll_pkg;
+/
+
+CREATE OR REPLACE PACKAGE BODY payroll_pkg AS
+
+
+FUNCTION calculate_tax(p_basic NUMBER) RETURN NUMBER IS
+BEGIN
+    IF p_basic > 50000 THEN
+        RETURN p_basic * 0.10;
+    ELSE
+        RETURN p_basic * 0.05;
+    END IF;
+END calculate_tax;
+
+
+PROCEDURE calculate_salary(p_emp_id NUMBER, p_month VARCHAR2) IS
+    v_basic employees.basic_salary%TYPE;
+    v_hra NUMBER;
+    v_bonus NUMBER := 2000;
+    v_tax NUMBER;
+    v_net NUMBER;
+BEGIN
+    SELECT basic_salary INTO v_basic
+    FROM employees
+    WHERE emp_id = p_emp_id;
+
+    v_hra := v_basic * 0.20;
+    v_tax := calculate_tax(v_basic);
+    v_net := v_basic + v_hra + v_bonus - v_tax;
+
+    INSERT INTO salary_details
+    VALUES (p_emp_id, p_month, v_hra, v_bonus, v_tax, v_net);
+
+    DBMS_OUTPUT.PUT_LINE('Salary calculated for Employee ID: ' || p_emp_id);
+END calculate_salary;
+
+
+PROCEDURE department_salary_report IS
+    CURSOR c1 IS
+        SELECT d.dept_name, SUM(s.net_salary) total_salary
+        FROM departments d
+        JOIN employees e ON d.dept_id = e.dept_id
+        JOIN salary_details s ON e.emp_id = s.emp_id
+        GROUP BY d.dept_name;
+BEGIN
+    FOR r IN c1 LOOP
+        DBMS_OUTPUT.PUT_LINE(
+            'Department: ' || r.dept_name ||
+            ' | Total Salary: ' || r.total_salary
+        );
+    END LOOP;
+END department_salary_report;
+
+END payroll_pkg;
+/
+
+
+
+CREATE OR REPLACE TRIGGER trg_salary_audit
+BEFORE UPDATE OF basic_salary ON employees
+FOR EACH ROW
+BEGIN
+    INSERT INTO salary_audit
+    VALUES (:OLD.emp_id, :OLD.basic_salary, :NEW.basic_salary, SYSDATE);
+END;
+/
+
+
+
+INSERT INTO departments VALUES (1, 'HR');
+INSERT INTO departments VALUES (2, 'IT');
+
+INSERT INTO employees VALUES (101, 'Vishal', 2, 60000);
+INSERT INTO employees VALUES (102, 'Rohit', 1, 40000);
+
+
+
+BEGIN
+    payroll_pkg.calculate_salary(101, 'JAN-2025');
+    payroll_pkg.calculate_salary(102, 'JAN-2025');
+END;
+/
+
+
+BEGIN
+    payroll_pkg.department_salary_report;
+END;
+/
+
